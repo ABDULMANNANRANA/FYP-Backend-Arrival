@@ -1177,6 +1177,14 @@ namespace TODOLISTAPI.Controllers
                     });
                 }
 
+                if (model.IsGroupArrival &&
+                    (!model.GroupId.HasValue || model.AssignedTo.HasValue ||
+                     !model.Latitude.HasValue || !model.Longitude.HasValue ||
+                     model.GeofenceRadiusMeters is not (100 or 200 or 500)))
+                {
+                    return BadRequest(new { success = false, message = "Arrival tasks require a group, destination, and a radius of 100, 200, or 500 metres." });
+                }
+
                 if (!TryGetCurrentUserId(out int loggedInUserId))
                 {
                     return Unauthorized(new
@@ -1290,6 +1298,18 @@ namespace TODOLISTAPI.Controllers
                     }
                 }
 
+                var requiredIds = (model.RequiredMemberIds ?? new List<int>()).Distinct().ToList();
+                if (model.IsGroupArrival)
+                {
+                    if (requiredIds.Count == 0 || requiredIds.Any(id => id <= 0 || id == loggedInUserId))
+                        return BadRequest(new { success = false, message = "Select at least one other registered group member who must arrive." });
+                    var validRequiredIds = await _context.GroupMembers
+                        .Where(m => m.GroupId == model.GroupId!.Value && m.UserId.HasValue && requiredIds.Contains(m.UserId.Value) && m.User != null && m.User.IsActive == true)
+                        .WhereLive(utcNow).Select(m => m.UserId!.Value).Distinct().ToListAsync();
+                    if (validRequiredIds.Count != requiredIds.Count)
+                        return BadRequest(new { success = false, message = "Every required member must be an active registered member of the selected group." });
+                }
+
                 // -------------------- persist --------------------
                 await using var transaction =
                     await _context.Database.BeginTransactionAsync();
@@ -1317,6 +1337,10 @@ namespace TODOLISTAPI.Controllers
                     AssignedTo = assignedTo,
 
                     Status = "Pending",
+                    IsGroupArrival = model.IsGroupArrival,
+                    GroupArrivalStatus = model.IsGroupArrival ? GroupArrival.Waiting : null,
+                    DestinationName = model.IsGroupArrival ? (model.DestinationName?.Trim() ?? model.Title.Trim()) : null,
+                    DestinationAddress = model.IsGroupArrival ? model.DestinationAddress?.Trim() : null,
 
                     CreatedAt = DateTime.Now,
                     UpdatedAt = DateTime.Now
@@ -1325,6 +1349,12 @@ namespace TODOLISTAPI.Controllers
                 _context.Tasks.Add(task);
 
                 await _context.SaveChangesAsync();
+
+                if (model.IsGroupArrival)
+                {
+                    _context.TaskRequiredMembers.AddRange(requiredIds.Select(userId => new TaskRequiredMember { TaskId = task.Id, UserId = userId }));
+                    await _context.SaveChangesAsync();
+                }
 
                 var creator = await _context.Users.AsNoTracking()
                     .FirstOrDefaultAsync(u => u.Id == loggedInUserId);
@@ -1417,6 +1447,8 @@ namespace TODOLISTAPI.Controllers
                         latitude = task.Latitude,
                         longitude = task.Longitude,
                         geofenceRadiusMeters = task.GeofenceRadiusMeters,
+                        isGroupArrival = task.IsGroupArrival,
+                        destinationName = task.DestinationName,
                         geofenceEnabled = task.GeofenceEnabled,
                         groupId = task.GroupId,
                         status = task.Status,
@@ -2220,6 +2252,15 @@ namespace TODOLISTAPI.Controllers
         public int? GeofenceRadiusMeters { get; set; }
 
         public bool? GeofenceEnabled { get; set; }
+
+        public bool IsGroupArrival { get; set; }
+
+        [MaxLength(100)]
+        public List<int>? RequiredMemberIds { get; set; }
+
+        public string? DestinationName { get; set; }
+
+        public string? DestinationAddress { get; set; }
     }
 
     public class CreateGroupRequest

@@ -3587,11 +3587,11 @@
   "project": {
     "version": "1.0.0",
     "restore": {
-      "projectUniqueName": "D:\\FYP\\New folder\\FYP\\TODOLISTAPI\\TODOLISTAPI.csproj",
+      "projectUniqueName": "C:\\FYP\\FYP\\TODOLISTAPI\\TODOLISTAPI.csproj",
       "projectName": "TODOLISTAPI",
-      "projectPath": "D:\\FYP\\New folder\\FYP\\TODOLISTAPI\\TODOLISTAPI.csproj",
+      "projectPath": "C:\\FYP\\FYP\\TODOLISTAPI\\TODOLISTAPI.csproj",
       "packagesPath": "C:\\Users\\DELL\\.nuget\\packages\\",
-      "outputPath": "D:\\FYP\\New folder\\FYP\\TODOLISTAPI\\obj\\",
+      "outputPath": "C:\\FYP\\FYP\\TODOLISTAPI\\obj\\",
       "projectStyle": "PackageReference",
       "fallbackFolders": [
         "C:\\Program Files (x86)\\Microsoft Visual Studio\\Shared\\NuGetPackages"
@@ -4101,5 +4101,17 @@
         }
       }
     }
-  }
+  },
+  "logs": [
+    {
+      "code": "NU1903",
+      "level": "Warning",
+      "warningLevel": 1,
+      "message": "Package 'Microsoft.Bcl.Cryptography' 10.0.2 has a known high severity vulnerability, https://github.com/advisories/GHSA-jhxf-6qff-p2jg",
+      "libraryId": "Microsoft.Bcl.Cryptography",
+      "targetGraphs": [
+        "net10.0"
+      ]
+    }
+  ]
 }

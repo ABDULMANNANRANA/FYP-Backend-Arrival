@@ -2,6 +2,7 @@
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using System.Data;
 using System.Security.Claims;
 using TODOLISTAPI.Models;
 using TODOLISTAPI.Services;
@@ -70,6 +71,26 @@ namespace TODOLISTAPI.Controllers
                     });
                 }
 
+                await using var arrivalCompletionTransaction = task.IsGroupArrival
+                    ? await _context.Database.BeginTransactionAsync(IsolationLevel.Serializable)
+                    : null;
+
+                if (task.IsGroupArrival)
+                {
+                    var requiredCount = await _context.TaskRequiredMembers.CountAsync(m => m.TaskId == task.Id);
+                    var arrivedCount = await _context.TaskRequiredMembers.CountAsync(m => m.TaskId == task.Id && m.HasArrived);
+                    if (requiredCount == 0 || arrivedCount != requiredCount)
+                    {
+                        return Conflict(new
+                        {
+                            success = false,
+                            message = "This arrival task can only be marked Done after every required member has arrived.",
+                            data = new { arrivedCount, requiredCount }
+                        });
+                    }
+
+                }
+
                 if (task.Status == "Done")
                 {
                     return Ok(new
@@ -83,6 +104,11 @@ namespace TODOLISTAPI.Controllers
 
                 task.Status = "Done";
                 task.UpdatedAt = DateTime.Now;
+                if (task.IsGroupArrival)
+                {
+                    await _context.TaskDemoTrips.Where(d => d.TaskId == task.Id)
+                        .ExecuteUpdateAsync(s => s.SetProperty(d => d.IsRunning, false));
+                }
 
                 var doneBy = await _context.Users
                     .FirstOrDefaultAsync(u => u.Id == userId.Value);
@@ -179,6 +205,11 @@ namespace TODOLISTAPI.Controllers
                 }
 
                 await _context.SaveChangesAsync();
+
+                if (arrivalCompletionTransaction != null)
+                {
+                    await arrivalCompletionTransaction.CommitAsync();
+                }
 
                 return Ok(new
                 {
@@ -594,6 +625,11 @@ namespace TODOLISTAPI.Controllers
                         t.Longitude,
                         t.GeofenceRadiusMeters,
                         t.GeofenceEnabled,
+                        t.IsGroupArrival,
+                        t.GroupArrivalStatus,
+                        t.DestinationName,
+                        t.DestinationAddress,
+                        t.ArrivalNotified,
                         t.CreatedAt,
                         t.UpdatedAt
                     })
@@ -622,6 +658,13 @@ namespace TODOLISTAPI.Controllers
                 {
                     return Forbid();
                 }
+
+                var requiredMemberCount = task.IsGroupArrival
+                    ? await _context.TaskRequiredMembers.CountAsync(m => m.TaskId == task.Id)
+                    : 0;
+                var arrivedMemberCount = task.IsGroupArrival
+                    ? await _context.TaskRequiredMembers.CountAsync(m => m.TaskId == task.Id && m.HasArrived)
+                    : 0;
 
                 bool isTimeBased =
                     task.IsTimeBased &&
@@ -668,6 +711,13 @@ namespace TODOLISTAPI.Controllers
                         longitude = task.Longitude,
                         geofenceRadiusMeters = task.GeofenceRadiusMeters,
                         geofenceEnabled = task.GeofenceEnabled,
+                        isGroupArrival = task.IsGroupArrival,
+                        groupArrivalStatus = task.GroupArrivalStatus,
+                        destinationName = task.DestinationName,
+                        destinationAddress = task.DestinationAddress,
+                        arrivalNotified = task.ArrivalNotified,
+                        requiredMemberCount,
+                        arrivedMemberCount,
 
                         isForwarded = _context.ForwardedTasks.Any(f =>
                             f.OriginalTaskId == task.Id &&
@@ -1263,6 +1313,9 @@ namespace TODOLISTAPI.Controllers
 
                 if (!task.GroupId.HasValue)
                     return BadRequest(new { message = "This is not a group task." });
+
+                if (task.IsGroupArrival)
+                    return BadRequest(new { message = "Arrival tasks cannot be picked by one member. Use the group arrival screen to check in." });
 
                 if (task.Status != "Pending")
                     return BadRequest(new
@@ -1915,6 +1968,13 @@ namespace TODOLISTAPI.Controllers
                         geofenceEnabled =
                             t.GeofenceEnabled,
 
+                        isGroupArrival = t.IsGroupArrival,
+                        groupArrivalStatus = t.GroupArrivalStatus,
+                        destinationName = t.DestinationName,
+                        destinationAddress = t.DestinationAddress,
+                        requiredCount = _context.TaskRequiredMembers.Count(m => m.TaskId == t.Id),
+                        arrivedCount = _context.TaskRequiredMembers.Count(m => m.TaskId == t.Id && m.HasArrived),
+
                         createdAt = t.CreatedAt,
                         updatedAt = t.UpdatedAt
                     }
@@ -1996,6 +2056,12 @@ namespace TODOLISTAPI.Controllers
                     t.longitude,
                     t.geofenceRadiusMeters,
                     t.geofenceEnabled,
+                    t.isGroupArrival,
+                    t.groupArrivalStatus,
+                    t.destinationName,
+                    t.destinationAddress,
+                    t.requiredCount,
+                    t.arrivedCount,
                     t.createdAt,
                     t.updatedAt,
 

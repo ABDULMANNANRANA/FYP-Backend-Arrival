@@ -504,6 +504,98 @@
         }
       }
     },
+    "/api/GroupArrival/{taskId}/demo-trip/start": {
+      "post": {
+        "tags": [
+          "GroupArrival"
+        ],
+        "parameters": [
+          {
+            "name": "taskId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/GroupArrival/{taskId}/demo-trip/advance": {
+      "post": {
+        "tags": [
+          "GroupArrival"
+        ],
+        "parameters": [
+          {
+            "name": "taskId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/GroupArrival/{taskId}/demo-trip/stop": {
+      "post": {
+        "tags": [
+          "GroupArrival"
+        ],
+        "parameters": [
+          {
+            "name": "taskId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/GroupArrival/{taskId}/demo-trip/reset": {
+      "post": {
+        "tags": [
+          "GroupArrival"
+        ],
+        "parameters": [
+          {
+            "name": "taskId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
     "/api/LocationReminder/{id}": {
       "get": {
         "tags": [
@@ -1776,6 +1868,26 @@
           },
           "geofenceEnabled": {
             "type": "boolean",
+            "nullable": true
+          },
+          "isGroupArrival": {
+            "type": "boolean"
+          },
+          "requiredMemberIds": {
+            "maxItems": 100,
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int32"
+            },
+            "nullable": true
+          },
+          "destinationName": {
+            "type": "string",
+            "nullable": true
+          },
+          "destinationAddress": {
+            "type": "string",
             "nullable": true
           }
         },

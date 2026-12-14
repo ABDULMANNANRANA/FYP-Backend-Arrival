@@ -91,6 +91,70 @@
   },
   {
     "ContainingType": "TODOLISTAPI.Controllers.GroupArrivalController",
+    "Method": "AdvanceDemoTrip",
+    "RelativePath": "api/GroupArrival/{taskId}/demo-trip/advance",
+    "HttpMethod": "POST",
+    "IsController": true,
+    "Order": 0,
+    "Parameters": [
+      {
+        "Name": "taskId",
+        "Type": "System.Int32",
+        "IsRequired": true
+      }
+    ],
+    "ReturnTypes": []
+  },
+  {
+    "ContainingType": "TODOLISTAPI.Controllers.GroupArrivalController",
+    "Method": "ResetDemoTrip",
+    "RelativePath": "api/GroupArrival/{taskId}/demo-trip/reset",
+    "HttpMethod": "POST",
+    "IsController": true,
+    "Order": 0,
+    "Parameters": [
+      {
+        "Name": "taskId",
+        "Type": "System.Int32",
+        "IsRequired": true
+      }
+    ],
+    "ReturnTypes": []
+  },
+  {
+    "ContainingType": "TODOLISTAPI.Controllers.GroupArrivalController",
+    "Method": "StartDemoTrip",
+    "RelativePath": "api/GroupArrival/{taskId}/demo-trip/start",
+    "HttpMethod": "POST",
+    "IsController": true,
+    "Order": 0,
+    "Parameters": [
+      {
+        "Name": "taskId",
+        "Type": "System.Int32",
+        "IsRequired": true
+      }
+    ],
+    "ReturnTypes": []
+  },
+  {
+    "ContainingType": "TODOLISTAPI.Controllers.GroupArrivalController",
+    "Method": "StopDemoTrip",
+    "RelativePath": "api/GroupArrival/{taskId}/demo-trip/stop",
+    "HttpMethod": "POST",
+    "IsController": true,
+    "Order": 0,
+    "Parameters": [
+      {
+        "Name": "taskId",
+        "Type": "System.Int32",
+        "IsRequired": true
+      }
+    ],
+    "ReturnTypes": []
+  },
+  {
+    "ContainingType": "TODOLISTAPI.Controllers.GroupArrivalController",
     "Method": "SubmitLocation",
     "RelativePath": "api/GroupArrival/{taskId}/location-update",
     "HttpMethod": "POST",

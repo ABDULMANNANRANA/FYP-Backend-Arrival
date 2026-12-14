@@ -1,17 +1,17 @@
 {
   "format": 1,
   "restore": {
-    "D:\\FYP\\New folder\\FYP\\TODOLISTAPI\\TODOLISTAPI.csproj": {}
+    "C:\\FYP\\FYP\\TODOLISTAPI\\TODOLISTAPI.csproj": {}
   },
   "projects": {
-    "D:\\FYP\\New folder\\FYP\\TODOLISTAPI\\TODOLISTAPI.csproj": {
+    "C:\\FYP\\FYP\\TODOLISTAPI\\TODOLISTAPI.csproj": {
       "version": "1.0.0",
       "restore": {
-        "projectUniqueName": "D:\\FYP\\New folder\\FYP\\TODOLISTAPI\\TODOLISTAPI.csproj",
+        "projectUniqueName": "C:\\FYP\\FYP\\TODOLISTAPI\\TODOLISTAPI.csproj",
         "projectName": "TODOLISTAPI",
-        "projectPath": "D:\\FYP\\New folder\\FYP\\TODOLISTAPI\\TODOLISTAPI.csproj",
+        "projectPath": "C:\\FYP\\FYP\\TODOLISTAPI\\TODOLISTAPI.csproj",
         "packagesPath": "C:\\Users\\DELL\\.nuget\\packages\\",
-        "outputPath": "D:\\FYP\\New folder\\FYP\\TODOLISTAPI\\obj\\",
+        "outputPath": "C:\\FYP\\FYP\\TODOLISTAPI\\obj\\",
         "projectStyle": "PackageReference",
         "fallbackFolders": [
           "C:\\Program Files (x86)\\Microsoft Visual Studio\\Shared\\NuGetPackages"

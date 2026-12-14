@@ -200,7 +200,10 @@ public sealed class GroupArrivalService(TodoSmartAlertsContext db, ILogger<Group
             (double)latitude, (double)longitude,
             (double)task.Latitude.Value, (double)task.Longitude.Value);
 
-        bool inside = distance <= task.GeofenceRadiusMeters;
+        // Require the reported accuracy circle to be fully inside before
+        // recording arrival. A margin below prevents jitter at departure.
+        var accuracy = Math.Max(0, accuracyMeters ?? 0);
+        bool inside = distance + accuracy <= task.GeofenceRadiusMeters;
 
         var utcNow = DateTime.UtcNow;
 
@@ -210,20 +213,23 @@ public sealed class GroupArrivalService(TodoSmartAlertsContext db, ILogger<Group
         member.LastLocationAt = utcNow;
         member.LastDistanceMeters = distance;
 
-        // Once the final alert has gone out the statuses are frozen.
-        // Re-entering or leaving must not rewrite history (rule: no
-        // repeated notification, and the screen keeps saying AllArrived).
-        if (!task.ArrivalNotified)
+        // Keep the live arrival state current until the task is marked Done.
+        // The notification latch below remains set after the first alert, so
+        // departures and later re-arrivals update progress without sending
+        // repeated alerts for the same cycle.
+        if (!string.Equals(task.Status, "Done", StringComparison.OrdinalIgnoreCase))
         {
             if (inside && !member.HasArrived)
             {
                 member.HasArrived = true;
+                member.LeftLocation = false;
                 member.ArrivedAt = utcNow;
             }
-            else if (!inside && member.HasArrived)
+            else if (distance - accuracy > task.GeofenceRadiusMeters + 20 && member.HasArrived)
             {
                 // Left before the alert: required by scenario 7.
                 member.HasArrived = false;
+                member.LeftLocation = true;
                 member.ArrivedAt = null;
             }
         }
@@ -237,6 +243,21 @@ public sealed class GroupArrivalService(TodoSmartAlertsContext db, ILogger<Group
             .CountAsync(m => m.TaskId == taskId && m.HasArrived, ct);
 
         bool allArrived = requiredCount > 0 && arrivedCount == requiredCount;
+        bool alertAlreadySent = await db.Tasks.AsNoTracking()
+            .Where(t => t.Id == taskId)
+            .Select(t => t.ArrivalNotified)
+            .SingleAsync(ct);
+
+        if (alertAlreadySent)
+        {
+            var currentStatus = allArrived ? GroupArrival.AllArrived : GroupArrival.Waiting;
+            if (!string.Equals(task.GroupArrivalStatus, currentStatus, StringComparison.OrdinalIgnoreCase))
+            {
+                task.GroupArrivalStatus = currentStatus;
+                task.UpdatedAt = DateTime.Now;
+                await db.SaveChangesAsync(ct);
+            }
+        }
 
         bool notificationSent = false;
 
@@ -245,8 +266,9 @@ public sealed class GroupArrivalService(TodoSmartAlertsContext db, ILogger<Group
         // ------------------------------------------------
         // Guarded by a conditional UPDATE. If a second member arrived at
         // the same instant, its UPDATE matches 0 rows and it stays quiet.
-        if (allArrived && !task.ArrivalNotified)
+        if (allArrived && !alertAlreadySent)
         {
+            await using var notificationTransaction = await db.Database.BeginTransactionAsync(ct);
             int claimed = await db.Tasks
                 .Where(t => t.Id == taskId && !t.ArrivalNotified)
                 .ExecuteUpdateAsync(s => s
@@ -283,14 +305,13 @@ public sealed class GroupArrivalService(TodoSmartAlertsContext db, ILogger<Group
                     "Notified creator {CreatorId}.",
                     taskId, requiredCount, task.CreatedBy);
             }
+            await notificationTransaction.CommitAsync(ct);
         }
 
-        string status = notificationSent || task.ArrivalNotified
-            ? GroupArrival.AllArrived
-            : GroupArrival.Waiting;
+        string status = allArrived ? GroupArrival.AllArrived : GroupArrival.Waiting;
 
         return new ArrivalUpdateResult(
-            MemberArrived: inside && (member.HasArrived || task.ArrivalNotified),
+            MemberArrived: inside && member.HasArrived,
             DistanceMeters: Math.Round(distance, 1),
             ArrivedCount: arrivedCount,
             RequiredCount: requiredCount,
@@ -323,7 +344,12 @@ public sealed class GroupArrivalService(TodoSmartAlertsContext db, ILogger<Group
             .Where(m => m.TaskId == taskId)
             .ExecuteUpdateAsync(s => s
                 .SetProperty(m => m.HasArrived, false)
+                .SetProperty(m => m.LeftLocation, false)
                 .SetProperty(m => m.ArrivedAt, (DateTime?)null)
+                .SetProperty(m => m.LastLatitude, (decimal?)null)
+                .SetProperty(m => m.LastLongitude, (decimal?)null)
+                .SetProperty(m => m.LastAccuracyMeters, (decimal?)null)
+                .SetProperty(m => m.LastLocationAt, (DateTime?)null)
                 .SetProperty(m => m.LastDistanceMeters, (double?)null), ct);
 
         task.ArrivalNotified = false;
@@ -375,6 +401,7 @@ public sealed class GroupArrivalService(TodoSmartAlertsContext db, ILogger<Group
                 m.UserId,
                 Name = m.User.FirstName + " " + m.User.LastName,
                 m.HasArrived,
+                m.LeftLocation,
                 m.ArrivedAt,
                 m.LastDistanceMeters,
                 m.LastAccuracyMeters,
@@ -390,6 +417,7 @@ public sealed class GroupArrivalService(TodoSmartAlertsContext db, ILogger<Group
             userId = m.UserId,
             name = (m.Name ?? "").Trim(),
             hasArrived = m.HasArrived,
+            arrivalStatus = m.HasArrived ? "ARRIVED" : m.LeftLocation ? "LEFT LOCATION" : m.LastLocationAt == null ? "WAITING" : "ON THE WAY",
             arrivedAt = m.ArrivedAt,
             distanceMeters = m.LastDistanceMeters,
             lastSeenAt = m.LastLocationAt,
@@ -401,6 +429,68 @@ public sealed class GroupArrivalService(TodoSmartAlertsContext db, ILogger<Group
 
         int requiredCount = members.Count;
         int arrivedCount = members.Count(m => m.hasArrived);
+
+        object? demoTrip = null;
+        bool isViewerRequired = rows.Any(m => m.UserId == viewerId);
+        if (isCreator || isViewerRequired)
+        {
+            var demo = await db.TaskDemoTrips.AsNoTracking()
+                .Where(d => d.TaskId == taskId)
+                .Select(d => new { d.IsRunning, d.ArrivalNotified, d.StartedAt, d.CompletedAt })
+                .FirstOrDefaultAsync(ct);
+            if (demo != null)
+            {
+                // Return one row per required member, including members who
+                // have not started their own demo yet. Demo coordinates are
+                // synthetic and may be shown to the task's required members;
+                // real GPS coordinates above remain creator-only.
+                var demoRows = await db.TaskRequiredMembers.AsNoTracking()
+                    .Where(required => required.TaskId == taskId)
+                    .OrderBy(required => required.UserId)
+                    .Select(required => new
+                    {
+                        userId = required.UserId,
+                        name = (required.User.FirstName + " " + required.User.LastName).Trim(),
+                        simulated = db.TaskDemoTripMembers.AsNoTracking()
+                            .Where(simulated => simulated.TaskId == taskId && simulated.UserId == required.UserId)
+                            .Select(simulated => new
+                            {
+                                simulated.Latitude,
+                                simulated.Longitude,
+                                simulated.DistanceMeters,
+                                simulated.HasArrived,
+                                simulated.IsRunning,
+                                simulated.ArrivedAt,
+                                simulated.UpdatedAt
+                            })
+                            .FirstOrDefault()
+                    }).ToListAsync(ct);
+                var demoMembers = demoRows.Select(member => new
+                {
+                    userId = member.userId,
+                    name = member.name,
+                    latitude = member.simulated == null ? (decimal?)null : member.simulated.Latitude,
+                    longitude = member.simulated == null ? (decimal?)null : member.simulated.Longitude,
+                    distanceMeters = member.simulated == null ? (double?)null : member.simulated.DistanceMeters,
+                    hasArrived = member.simulated?.HasArrived ?? false,
+                    isRunning = member.simulated?.IsRunning ?? false,
+                    arrivalStatus = member.simulated == null
+                        ? "WAITING"
+                        : member.simulated.HasArrived ? "ARRIVED" : "ON THE WAY",
+                    arrivedAt = member.simulated?.ArrivedAt,
+                    lastSeenAt = member.simulated?.UpdatedAt
+                }).ToList();
+                demoTrip = new
+                {
+                    isRunning = demo.IsRunning,
+                    allArrived = demoMembers.Count > 0 && demoMembers.All(m => m.hasArrived),
+                    arrivalNotified = demo.ArrivalNotified,
+                    startedAt = demo.StartedAt,
+                    completedAt = demo.CompletedAt,
+                    members = demoMembers
+                };
+            }
+        }
 
         return new
         {
@@ -434,13 +524,16 @@ public sealed class GroupArrivalService(TodoSmartAlertsContext db, ILogger<Group
             isComplete = requiredCount > 0 && arrivedCount == requiredCount,
 
             canReset = isCreator,
+            canResetDemo = isCreator,
             canSeeLocations = isCreator,
+            isTaskCreator = isCreator,
+            demoTrip,
 
             // The client needs to know whether THIS viewer must stream their
             // position. Reported by the server so the app never has to guess
             // (and never starts a watcher for a bystander).
             viewerUserId = viewerId,
-            isViewerRequired = rows.Any(m => m.UserId == viewerId),
+            isViewerRequired,
 
             members
         };

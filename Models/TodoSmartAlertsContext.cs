@@ -35,6 +35,10 @@ public partial class TodoSmartAlertsContext : DbContext
 
     public virtual DbSet<TaskRequiredMember> TaskRequiredMembers { get; set; }
 
+    public virtual DbSet<TaskDemoTrip> TaskDemoTrips { get; set; }
+
+    public virtual DbSet<TaskDemoTripMember> TaskDemoTripMembers { get; set; }
+
     public virtual DbSet<TaskResponse> TaskResponses { get; set; }
 
     public virtual DbSet<User> Users { get; set; }
@@ -237,6 +241,11 @@ public partial class TodoSmartAlertsContext : DbContext
             entity.Property(e => e.Description).IsUnicode(false);
             entity.Property(e => e.GeofenceEnabled).HasDefaultValue(true);
             entity.Property(e => e.GeofenceRadiusMeters).HasDefaultValue(200);
+            entity.Property(e => e.IsGroupArrival).HasDefaultValue(false);
+            entity.Property(e => e.GroupArrivalStatus).HasMaxLength(30);
+            entity.Property(e => e.DestinationName).HasMaxLength(300);
+            entity.Property(e => e.DestinationAddress).HasMaxLength(500);
+            entity.Property(e => e.ArrivalNotified).HasDefaultValue(false);
             entity.Property(e => e.IsTimeBased).HasDefaultValue(true);
             entity.Property(e => e.Latitude).HasColumnType("decimal(10, 7)");
             entity.Property(e => e.Longitude).HasColumnType("decimal(10, 7)");
@@ -443,6 +452,7 @@ public partial class TodoSmartAlertsContext : DbContext
             entity.Property(e => e.ArrivedAt).HasColumnType("datetime");
             entity.Property(e => e.LastLocationAt).HasColumnType("datetime");
             entity.Property(e => e.HasArrived).HasDefaultValue(false);
+            entity.Property(e => e.LeftLocation).HasDefaultValue(false);
 
             // One row per member per task. Enforced in the DATABASE, not just
             // in the controller, so a retried POST cannot create a duplicate
@@ -453,6 +463,9 @@ public partial class TodoSmartAlertsContext : DbContext
 
             entity.HasIndex(e => new { e.TaskId, e.HasArrived })
                 .HasDatabaseName("IX_TaskRequiredMembers_Task_Arrived");
+
+            entity.HasIndex(e => e.UserId)
+                .HasDatabaseName("IX_TaskRequiredMembers_User");
 
             entity.HasOne(d => d.Task)
                 .WithMany(p => p.RequiredMembers)
@@ -465,6 +478,37 @@ public partial class TodoSmartAlertsContext : DbContext
                 .HasForeignKey(d => d.UserId)
                 .OnDelete(DeleteBehavior.NoAction)
                 .HasConstraintName("FK_TaskRequiredMembers_User");
+        });
+
+        modelBuilder.Entity<TaskDemoTrip>(entity =>
+        {
+            entity.HasKey(e => e.TaskId);
+            entity.ToTable("TaskDemoTrips");
+            entity.Property(e => e.TaskId).ValueGeneratedNever();
+            entity.Property(e => e.IsRunning).HasDefaultValue(false);
+            entity.Property(e => e.ArrivalNotified).HasDefaultValue(false);
+            entity.Property(e => e.StartedAt).HasColumnType("datetime2");
+            entity.Property(e => e.CompletedAt).HasColumnType("datetime2");
+            entity.HasOne(e => e.Task).WithOne().HasForeignKey<TaskDemoTrip>(e => e.TaskId)
+                .OnDelete(DeleteBehavior.Cascade).HasConstraintName("FK_TaskDemoTrips_Task");
+        });
+
+        modelBuilder.Entity<TaskDemoTripMember>(entity =>
+        {
+            entity.HasKey(e => e.Id);
+            entity.ToTable("TaskDemoTripMembers");
+            entity.Property(e => e.Latitude).HasColumnType("decimal(10, 7)");
+            entity.Property(e => e.Longitude).HasColumnType("decimal(10, 7)");
+            entity.Property(e => e.DistanceMeters).HasColumnType("float");
+            entity.Property(e => e.IsRunning).HasDefaultValue(false);
+            entity.Property(e => e.UpdatedAt).HasColumnType("datetime2");
+            entity.Property(e => e.ArrivedAt).HasColumnType("datetime2");
+            entity.HasIndex(e => new { e.TaskId, e.UserId }).IsUnique()
+                .HasDatabaseName("UX_TaskDemoTripMembers_Task_User");
+            entity.HasOne(e => e.Trip).WithMany(e => e.Members).HasForeignKey(e => e.TaskId)
+                .OnDelete(DeleteBehavior.Cascade).HasConstraintName("FK_TaskDemoTripMembers_Trip");
+            entity.HasOne(e => e.User).WithMany().HasForeignKey(e => e.UserId)
+                .OnDelete(DeleteBehavior.NoAction).HasConstraintName("FK_TaskDemoTripMembers_User");
         });
 
 

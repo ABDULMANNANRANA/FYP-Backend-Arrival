@@ -327,6 +327,9 @@ namespace TODOLISTAPI.Controllers
                 task.GroupArrivalStatus = GroupArrival.Cancelled;
                 task.UpdatedAt = DateTime.Now;
 
+                await db.TaskDemoTrips.Where(d => d.TaskId == taskId)
+                    .ExecuteUpdateAsync(s => s.SetProperty(d => d.IsRunning, false), cancellationToken);
+
                 await db.SaveChangesAsync(cancellationToken);
 
                 logger.LogInformation(
@@ -389,6 +392,182 @@ namespace TODOLISTAPI.Controllers
                 .ToListAsync(cancellationToken);
 
             return Ok(new { success = true, data = rows });
+        }
+
+        // Each required member controls only their own synthetic position.
+        // These endpoints never call or update the real GPS arrival service.
+        [HttpPost("{taskId}/demo-trip/start")]
+        public async Task<IActionResult> StartDemoTrip(int taskId, CancellationToken ct)
+        {
+            if (!TryGetCurrentUserId(out var userId)) return NotAuthenticated();
+            var task = await db.Tasks.FirstOrDefaultAsync(t => t.Id == taskId && t.IsGroupArrival, ct);
+            if (task == null) return ArrivalTaskNotFound();
+            if (!await db.TaskRequiredMembers.AnyAsync(m => m.TaskId == taskId && m.UserId == userId, ct)) return Forbid();
+            if (!GroupArrivalService.IsTrackingActive(task) || task.Latitude == null || task.Longitude == null)
+                return Conflict(new { success = false, message = "This arrival task is not active or has no destination." });
+
+            await using var tx = await db.Database.BeginTransactionAsync(ct);
+            var run = await db.TaskDemoTrips.FirstOrDefaultAsync(d => d.TaskId == taskId, ct);
+            if (run?.ArrivalNotified == true)
+                return Conflict(new { success = false, message = "This demo cycle is complete. Ask the task creator to reset the demo before starting another cycle." });
+
+            var now = DateTime.UtcNow;
+            if (run == null)
+            {
+                run = new TaskDemoTrip { TaskId = taskId, StartedAt = now };
+                db.TaskDemoTrips.Add(run);
+            }
+
+            var member = await db.TaskDemoTripMembers
+                .FirstOrDefaultAsync(m => m.TaskId == taskId && m.UserId == userId, ct);
+            if (member?.HasArrived == true)
+                return Ok(new { success = true, message = "You have already arrived in this demo cycle.", data = new { demoMode = true, alreadyArrived = true } });
+
+            if (member == null)
+            {
+                var ordinal = await db.TaskRequiredMembers.CountAsync(m => m.TaskId == taskId && m.UserId < userId, ct);
+                var latOffset = 0.015 + (ordinal * 0.0025);
+                var lngOffset = (ordinal % 2 == 0 ? 1 : -1) * (0.012 + (ordinal * 0.001));
+                var latitude = (double)task.Latitude.Value + latOffset;
+                var longitude = (double)task.Longitude.Value + lngOffset;
+                member = new TaskDemoTripMember
+                {
+                    TaskId = taskId,
+                    UserId = userId,
+                    Latitude = (decimal)latitude,
+                    Longitude = (decimal)longitude,
+                    DistanceMeters = GroupArrivalService.HaversineMeters(latitude, longitude, (double)task.Latitude.Value, (double)task.Longitude.Value),
+                    UpdatedAt = now
+                };
+                db.TaskDemoTripMembers.Add(member);
+            }
+
+            run.IsRunning = true;
+            run.CompletedAt = null;
+            member.IsRunning = true;
+            member.UpdatedAt = now;
+            await db.SaveChangesAsync(ct);
+            await tx.CommitAsync(ct);
+            return Ok(new { success = true, message = "Your demo trip started. Only your simulated location will move.", data = new { demoMode = true, isRunning = true, stepIntervalMs = 1000 } });
+        }
+
+        [HttpPost("{taskId}/demo-trip/advance")]
+        public async Task<IActionResult> AdvanceDemoTrip(int taskId, CancellationToken ct)
+        {
+            if (!TryGetCurrentUserId(out var userId)) return NotAuthenticated();
+            var task = await db.Tasks.AsNoTracking().FirstOrDefaultAsync(t => t.Id == taskId && t.IsGroupArrival, ct);
+            if (task == null) return ArrivalTaskNotFound();
+            if (!GroupArrivalService.IsTrackingActive(task) || task.Latitude == null || task.Longitude == null)
+                return Conflict(new { success = false, message = "This arrival task has ended." });
+            if (!await db.TaskRequiredMembers.AnyAsync(m => m.TaskId == taskId && m.UserId == userId, ct)) return Forbid();
+
+            await using var tx = await db.Database.BeginTransactionAsync(ct);
+            var run = await db.TaskDemoTrips.FirstOrDefaultAsync(d => d.TaskId == taskId, ct);
+            var member = await db.TaskDemoTripMembers.FirstOrDefaultAsync(m => m.TaskId == taskId && m.UserId == userId, ct);
+            if (run == null || member == null || !member.IsRunning)
+                return Conflict(new { success = false, message = "Start your demo trip first." });
+            if (run.ArrivalNotified)
+                return Conflict(new { success = false, message = "This demo cycle is complete. Ask the task creator to reset it." });
+
+            var now = DateTime.UtcNow;
+            if (!member.HasArrived)
+            {
+                var latitude = (double)member.Latitude + (((double)task.Latitude.Value - (double)member.Latitude) * 0.55);
+                var longitude = (double)member.Longitude + (((double)task.Longitude.Value - (double)member.Longitude) * 0.55);
+                member.Latitude = (decimal)latitude;
+                member.Longitude = (decimal)longitude;
+                member.DistanceMeters = GroupArrivalService.HaversineMeters(latitude, longitude, (double)task.Latitude.Value, (double)task.Longitude.Value);
+                member.UpdatedAt = now;
+                if (member.DistanceMeters <= task.GeofenceRadiusMeters)
+                {
+                    member.HasArrived = true;
+                    member.ArrivedAt = now;
+                    member.IsRunning = false;
+                }
+            }
+
+            await db.SaveChangesAsync(ct);
+            var requiredCount = await db.TaskRequiredMembers.CountAsync(m => m.TaskId == taskId, ct);
+            var arrivedCount = await db.TaskRequiredMembers.CountAsync(
+                required => required.TaskId == taskId && db.TaskDemoTripMembers.Any(simulated =>
+                    simulated.TaskId == taskId && simulated.UserId == required.UserId && simulated.HasArrived), ct);
+            var allArrived = requiredCount > 0 && arrivedCount == requiredCount;
+            var notified = false;
+
+            if (allArrived)
+            {
+                var claimed = await db.TaskDemoTrips.Where(d => d.TaskId == taskId && !d.ArrivalNotified)
+                    .ExecuteUpdateAsync(s => s.SetProperty(d => d.ArrivalNotified, true)
+                        .SetProperty(d => d.IsRunning, false).SetProperty(d => d.CompletedAt, now), ct);
+                if (claimed == 1)
+                {
+                    db.Notifications.Add(new Notification
+                    {
+                        TaskId = taskId,
+                        UserId = task.CreatedBy,
+                        Type = "DemoGroupArrived",
+                        Message = $"DEMO: Everyone has arrived at {task.DestinationName ?? task.Title}. You can come now!",
+                        IsRead = false,
+                        SentAt = DateTime.Now
+                    });
+                    await db.SaveChangesAsync(ct);
+                    notified = true;
+                }
+            }
+            else
+            {
+                run.IsRunning = await db.TaskDemoTripMembers.AnyAsync(m => m.TaskId == taskId && m.IsRunning, ct);
+                await db.SaveChangesAsync(ct);
+            }
+
+            await tx.CommitAsync(ct);
+            return Ok(new { success = true, data = new { demoMode = true, memberArrived = member.HasArrived, arrivedCount, requiredCount, allArrived, notificationSent = notified } });
+        }
+
+        [HttpPost("{taskId}/demo-trip/stop")]
+        public async Task<IActionResult> StopDemoTrip(int taskId, CancellationToken ct)
+        {
+            if (!TryGetCurrentUserId(out var userId)) return NotAuthenticated();
+            var taskExists = await db.Tasks.AnyAsync(t => t.Id == taskId && t.IsGroupArrival, ct);
+            if (!taskExists) return ArrivalTaskNotFound();
+            if (!await db.TaskRequiredMembers.AnyAsync(m => m.TaskId == taskId && m.UserId == userId, ct)) return Forbid();
+
+            await using var tx = await db.Database.BeginTransactionAsync(ct);
+            var run = await db.TaskDemoTrips.FirstOrDefaultAsync(d => d.TaskId == taskId, ct);
+            var member = await db.TaskDemoTripMembers.FirstOrDefaultAsync(m => m.TaskId == taskId && m.UserId == userId, ct);
+            if (run == null || member == null)
+                return Ok(new { success = true, data = new { demoMode = true, isRunning = false } });
+            member.IsRunning = false;
+            await db.SaveChangesAsync(ct);
+            run.IsRunning = await db.TaskDemoTripMembers.AnyAsync(m => m.TaskId == taskId && m.IsRunning, ct);
+            await db.SaveChangesAsync(ct);
+            await tx.CommitAsync(ct);
+            return Ok(new { success = true, data = new { demoMode = true, isRunning = false } });
+        }
+
+        // The creator starts a fresh isolated demo cycle. Real GPS arrival
+        // rows and the real task notification latch are never touched.
+        [HttpPost("{taskId}/demo-trip/reset")]
+        public async Task<IActionResult> ResetDemoTrip(int taskId, CancellationToken ct)
+        {
+            if (!TryGetCurrentUserId(out var userId)) return NotAuthenticated();
+            var task = await db.Tasks.FirstOrDefaultAsync(t => t.Id == taskId && t.IsGroupArrival, ct);
+            if (task == null) return ArrivalTaskNotFound();
+            if (task.CreatedBy != userId) return Forbid();
+
+            await using var tx = await db.Database.BeginTransactionAsync(ct);
+            await db.TaskDemoTripMembers.Where(m => m.TaskId == taskId).ExecuteDeleteAsync(ct);
+            var run = await db.TaskDemoTrips.FirstOrDefaultAsync(d => d.TaskId == taskId, ct);
+            if (run != null)
+            {
+                run.IsRunning = false;
+                run.ArrivalNotified = false;
+                run.StartedAt = DateTime.UtcNow;
+                run.CompletedAt = null;
+                await db.SaveChangesAsync(ct);
+            }
+            await tx.CommitAsync(ct);
+            return Ok(new { success = true, data = new { demoMode = true, isRunning = false, reset = true } });
         }
     }
 

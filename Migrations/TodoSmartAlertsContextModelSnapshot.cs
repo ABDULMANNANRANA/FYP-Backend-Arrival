@@ -127,8 +127,19 @@ namespace TODOLISTAPI.Migrations
                         .HasColumnType("datetime")
                         .HasDefaultValueSql("(getdate())");
 
+                    b.Property<int?>("AddedBy")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime?>("ExpiresAtUtc")
+                        .HasColumnType("datetime");
+
                     b.Property<int>("GroupId")
                         .HasColumnType("int");
+
+                    b.Property<bool>("IsTemporary")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bit")
+                        .HasDefaultValue(false);
 
                     b.Property<string>("Name")
                         .HasMaxLength(150)
@@ -153,6 +164,10 @@ namespace TODOLISTAPI.Migrations
 
                     b.HasKey("Id")
                         .HasName("PK__GroupMem__3214EC0784E9E556");
+
+                    b.HasIndex("ExpiresAtUtc")
+                        .HasDatabaseName("IX_GroupMembers_ExpiresAtUtc")
+                        .HasFilter("[ExpiresAtUtc] IS NOT NULL");
 
                     b.HasIndex("GroupId");
 
@@ -324,6 +339,14 @@ namespace TODOLISTAPI.Migrations
 
                     SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
 
+                    b.Property<bool>("ArrivalNotified")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bit")
+                        .HasDefaultValue(false);
+
+                    b.Property<DateTime?>("ArrivalNotifiedAt")
+                        .HasColumnType("datetime2");
+
                     b.Property<int?>("AssignedTo")
                         .HasColumnType("int");
 
@@ -338,6 +361,14 @@ namespace TODOLISTAPI.Migrations
                     b.Property<string>("Description")
                         .IsUnicode(false)
                         .HasColumnType("varchar(max)");
+
+                    b.Property<string>("DestinationAddress")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<string>("DestinationName")
+                        .HasMaxLength(300)
+                        .HasColumnType("nvarchar(300)");
 
                     b.Property<DateOnly?>("DueDate")
                         .HasColumnType("date");
@@ -355,8 +386,17 @@ namespace TODOLISTAPI.Migrations
                         .HasColumnType("int")
                         .HasDefaultValue(200);
 
+                    b.Property<string>("GroupArrivalStatus")
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)");
+
                     b.Property<int?>("GroupId")
                         .HasColumnType("int");
+
+                    b.Property<bool>("IsGroupArrival")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bit")
+                        .HasDefaultValue(false);
 
                     b.Property<bool>("IsTimeBased")
                         .ValueGeneratedOnAdd()
@@ -405,6 +445,80 @@ namespace TODOLISTAPI.Migrations
                     b.HasAnnotation("SqlServer:UseSqlOutputClause", false);
                 });
 
+            modelBuilder.Entity("TODOLISTAPI.Models.TaskDemoTrip", b =>
+                {
+                    b.Property<int>("TaskId")
+                        .HasColumnType("int");
+
+                    b.Property<bool>("ArrivalNotified")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bit")
+                        .HasDefaultValue(false);
+
+                    b.Property<DateTime?>("CompletedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<bool>("IsRunning")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bit")
+                        .HasDefaultValue(false);
+
+                    b.Property<DateTime>("StartedAt")
+                        .HasColumnType("datetime2");
+
+                    b.HasKey("TaskId");
+
+                    b.ToTable("TaskDemoTrips", (string)null);
+                });
+
+            modelBuilder.Entity("TODOLISTAPI.Models.TaskDemoTripMember", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<DateTime?>("ArrivedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<double>("DistanceMeters")
+                        .HasColumnType("float");
+
+                    b.Property<bool>("HasArrived")
+                        .HasColumnType("bit");
+
+                    b.Property<bool>("IsRunning")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bit")
+                        .HasDefaultValue(false);
+
+                    b.Property<decimal>("Latitude")
+                        .HasColumnType("decimal(10, 7)");
+
+                    b.Property<decimal>("Longitude")
+                        .HasColumnType("decimal(10, 7)");
+
+                    b.Property<int>("TaskId")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("UserId")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("UserId");
+
+                    b.HasIndex("TaskId", "UserId")
+                        .IsUnique()
+                        .HasDatabaseName("UX_TaskDemoTripMembers_Task_User");
+
+                    b.ToTable("TaskDemoTripMembers", (string)null);
+                });
+
             modelBuilder.Entity("TODOLISTAPI.Models.TaskMention", b =>
                 {
                     b.Property<int>("Id")
@@ -438,6 +552,64 @@ namespace TODOLISTAPI.Migrations
                         .IsUnique();
 
                     b.ToTable("TaskMentions");
+                });
+
+            modelBuilder.Entity("TODOLISTAPI.Models.TaskRequiredMember", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<DateTime?>("ArrivedAt")
+                        .HasColumnType("datetime");
+
+                    b.Property<bool>("HasArrived")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bit")
+                        .HasDefaultValue(false);
+
+                    b.Property<double?>("LastAccuracyMeters")
+                        .HasColumnType("float");
+
+                    b.Property<double?>("LastDistanceMeters")
+                        .HasColumnType("float");
+
+                    b.Property<decimal?>("LastLatitude")
+                        .HasColumnType("decimal(9, 6)");
+
+                    b.Property<DateTime?>("LastLocationAt")
+                        .HasColumnType("datetime");
+
+                    b.Property<decimal?>("LastLongitude")
+                        .HasColumnType("decimal(9, 6)");
+
+                    b.Property<bool>("LeftLocation")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bit")
+                        .HasDefaultValue(false);
+
+                    b.Property<int>("TaskId")
+                        .HasColumnType("int");
+
+                    b.Property<int>("UserId")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id")
+                        .HasName("PK_TaskRequiredMembers");
+
+                    b.HasIndex("UserId")
+                        .HasDatabaseName("IX_TaskRequiredMembers_User");
+
+                    b.HasIndex("TaskId", "HasArrived")
+                        .HasDatabaseName("IX_TaskRequiredMembers_Task_Arrived");
+
+                    b.HasIndex("TaskId", "UserId")
+                        .IsUnique()
+                        .HasDatabaseName("UX_TaskRequiredMembers_Task_User");
+
+                    b.ToTable("TaskRequiredMembers", (string)null);
                 });
 
             modelBuilder.Entity("TODOLISTAPI.Models.TaskResponse", b =>
@@ -788,6 +960,39 @@ namespace TODOLISTAPI.Migrations
                     b.Navigation("Group");
                 });
 
+            modelBuilder.Entity("TODOLISTAPI.Models.TaskDemoTrip", b =>
+                {
+                    b.HasOne("TODOLISTAPI.Models.Task", "Task")
+                        .WithOne()
+                        .HasForeignKey("TODOLISTAPI.Models.TaskDemoTrip", "TaskId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("FK_TaskDemoTrips_Task");
+
+                    b.Navigation("Task");
+                });
+
+            modelBuilder.Entity("TODOLISTAPI.Models.TaskDemoTripMember", b =>
+                {
+                    b.HasOne("TODOLISTAPI.Models.TaskDemoTrip", "Trip")
+                        .WithMany("Members")
+                        .HasForeignKey("TaskId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("FK_TaskDemoTripMembers_Trip");
+
+                    b.HasOne("TODOLISTAPI.Models.User", "User")
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.NoAction)
+                        .IsRequired()
+                        .HasConstraintName("FK_TaskDemoTripMembers_User");
+
+                    b.Navigation("Trip");
+
+                    b.Navigation("User");
+                });
+
             modelBuilder.Entity("TODOLISTAPI.Models.TaskMention", b =>
                 {
                     b.HasOne("TODOLISTAPI.Models.User", "MentionedByNavigation")
@@ -814,6 +1019,27 @@ namespace TODOLISTAPI.Migrations
                     b.Navigation("MentionedUser");
 
                     b.Navigation("Task");
+                });
+
+            modelBuilder.Entity("TODOLISTAPI.Models.TaskRequiredMember", b =>
+                {
+                    b.HasOne("TODOLISTAPI.Models.Task", "Task")
+                        .WithMany("RequiredMembers")
+                        .HasForeignKey("TaskId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("FK_TaskRequiredMembers_Task");
+
+                    b.HasOne("TODOLISTAPI.Models.User", "User")
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.NoAction)
+                        .IsRequired()
+                        .HasConstraintName("FK_TaskRequiredMembers_User");
+
+                    b.Navigation("Task");
+
+                    b.Navigation("User");
                 });
 
             modelBuilder.Entity("TODOLISTAPI.Models.TaskResponse", b =>
@@ -873,11 +1099,18 @@ namespace TODOLISTAPI.Migrations
 
                     b.Navigation("Notifications");
 
+                    b.Navigation("RequiredMembers");
+
                     b.Navigation("SnoozeLogs");
 
                     b.Navigation("TaskMentions");
 
                     b.Navigation("TaskResponses");
+                });
+
+            modelBuilder.Entity("TODOLISTAPI.Models.TaskDemoTrip", b =>
+                {
+                    b.Navigation("Members");
                 });
 
             modelBuilder.Entity("TODOLISTAPI.Models.User", b =>

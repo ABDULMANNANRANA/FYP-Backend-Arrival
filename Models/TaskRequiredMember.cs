@@ -35,6 +35,8 @@ public partial class TaskRequiredMember
     /// </summary>
     public bool HasArrived { get; set; }
 
+    public bool LeftLocation { get; set; }
+
     /// <summary>
     /// When this member was FIRST marked arrived in the current
     /// activation. Cleared by reset-arrival. Used for display only.

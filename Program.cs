@@ -26,6 +26,7 @@ builder.WebHost.UseUrls("http://0.0.0.0:5000");
 // CONTROLLERS
 // =====================================================
 builder.Services.AddControllers();
+builder.Services.AddScoped<GroupArrivalService>();
 
 // =====================================================
 
