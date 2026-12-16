@@ -52,17 +52,32 @@ namespace TODOLISTAPI.Controllers
                 }
 
                 var task = await _context.Tasks
-                    .FirstOrDefaultAsync(t =>
-                        t.Id == id &&
-                        (
-                            t.AssignedTo == userId.Value ||
-                            (
-                                t.AssignedTo == null &&
-                                t.CreatedBy == userId.Value
-                            )
-                        ));
+                    .FirstOrDefaultAsync(t => t.Id == id);
 
                 if (task == null)
+                {
+                    return NotFound(new
+                    {
+                        success = false,
+                        message = "Task not found."
+                    });
+                }
+
+                bool canCompleteTask =
+                    task.AssignedTo == userId.Value ||
+                    (task.AssignedTo == null && task.CreatedBy == userId.Value);
+
+                // A member mentioned on an unassigned normal group task may
+                // run its demo trip and complete that task at simulated arrival.
+                // Group-arrival completion remains creator-only and is still
+                // guarded below by all required real/demo arrivals.
+                if (!canCompleteTask && !task.IsGroupArrival && task.AssignedTo == null && task.GroupId != null)
+                {
+                    canCompleteTask = await _context.TaskMentions.AnyAsync(mention =>
+                        mention.TaskId == task.Id && mention.MentionedUserId == userId.Value);
+                }
+
+                if (!canCompleteTask)
                 {
                     return NotFound(new
                     {
@@ -74,18 +89,32 @@ namespace TODOLISTAPI.Controllers
                 await using var arrivalCompletionTransaction = task.IsGroupArrival
                     ? await _context.Database.BeginTransactionAsync(IsolationLevel.Serializable)
                     : null;
+                var completedUsingDemo = false;
 
                 if (task.IsGroupArrival)
                 {
                     var requiredCount = await _context.TaskRequiredMembers.CountAsync(m => m.TaskId == task.Id);
                     var arrivedCount = await _context.TaskRequiredMembers.CountAsync(m => m.TaskId == task.Id && m.HasArrived);
-                    if (requiredCount == 0 || arrivedCount != requiredCount)
+                    var demoTripExists = await _context.TaskDemoTrips.AnyAsync(d => d.TaskId == task.Id);
+                    var demoArrivedCount = demoTripExists
+                        ? await _context.TaskRequiredMembers.CountAsync(required =>
+                            required.TaskId == task.Id &&
+                            _context.TaskDemoTripMembers.Any(simulated =>
+                                simulated.TaskId == task.Id &&
+                                simulated.UserId == required.UserId &&
+                                simulated.HasArrived))
+                        : 0;
+                    var allRealMembersArrived = requiredCount > 0 && arrivedCount == requiredCount;
+                    var allDemoMembersArrived = demoTripExists && requiredCount > 0 && demoArrivedCount == requiredCount;
+                    completedUsingDemo = !allRealMembersArrived && allDemoMembersArrived;
+
+                    if (!allRealMembersArrived && !allDemoMembersArrived)
                     {
                         return Conflict(new
                         {
                             success = false,
-                            message = "This arrival task can only be marked Done after every required member has arrived.",
-                            data = new { arrivedCount, requiredCount }
+                            message = "This arrival task can only be marked Done after every required member has arrived in the real trip or the demo trip.",
+                            data = new { arrivedCount, demoArrivedCount, requiredCount }
                         });
                     }
 
@@ -206,6 +235,11 @@ namespace TODOLISTAPI.Controllers
 
                 await _context.SaveChangesAsync();
 
+                if (forwardedDelivery != null)
+                {
+                    await PropagateForwardedCompletionAsync(task, forwardedDelivery);
+                }
+
                 if (arrivalCompletionTransaction != null)
                 {
                     await arrivalCompletionTransaction.CommitAsync();
@@ -216,7 +250,8 @@ namespace TODOLISTAPI.Controllers
                     success = true,
                     message = "Task marked as done successfully.",
                     taskId = task.Id,
-                    status = task.Status
+                    status = task.Status,
+                    completedUsingDemo
                 });
             }
             catch (Exception)
@@ -226,6 +261,87 @@ namespace TODOLISTAPI.Controllers
                     success = false,
                     message = "An internal server error occurred."
                 });
+            }
+        }
+
+        /// <summary>
+        /// Walks back through a chain of forwarded copies after a copy is
+        /// completed. A sender's task is completed only when every direct
+        /// copy has completed; once that parent is complete, the same rule
+        /// is checked for its own sender.
+        /// </summary>
+        private async System.Threading.Tasks.Task PropagateForwardedCompletionAsync(
+            Models.Task completedCopy,
+            ForwardedTask completedCopyDelivery)
+        {
+            var currentCopy = completedCopy;
+            var currentDelivery = completedCopyDelivery;
+            var visitedTaskIds = new HashSet<int> { completedCopy.Id };
+
+            while (true)
+            {
+                var parentDelivery = await _context.ForwardedTasks
+                    .Where(delivery =>
+                        delivery.ForwardedBy == currentDelivery.ForwardedBy &&
+                        delivery.ForwardedTo == currentDelivery.ForwardedTo &&
+                        delivery.Id < currentDelivery.Id &&
+                        delivery.OriginalTaskId != currentCopy.Id)
+                    .OrderByDescending(delivery => delivery.Id)
+                    .FirstOrDefaultAsync();
+
+                if (parentDelivery == null)
+                {
+                    return;
+                }
+
+                var parentTask = await _context.Tasks
+                    .FirstOrDefaultAsync(candidate => candidate.Id == parentDelivery.OriginalTaskId);
+
+                if (parentTask == null || parentTask.IsGroupArrival || !visitedTaskIds.Add(parentTask.Id))
+                {
+                    return;
+                }
+
+                // The copy's Done status is saved before this method runs, so
+                // this count reflects concurrent completions as well as this one.
+                var pendingCopyCount = await _context.ForwardedTasks
+                    .Where(delivery =>
+                        delivery.OriginalTaskId == parentTask.Id &&
+                        delivery.ForwardedBy == currentDelivery.ForwardedBy)
+                    .CountAsync(parentDeliveryRow => !_context.ForwardedTasks.Any(copyDelivery =>
+                        copyDelivery.ForwardedBy == parentDeliveryRow.ForwardedBy &&
+                        copyDelivery.ForwardedTo == parentDeliveryRow.ForwardedTo &&
+                        copyDelivery.Id > parentDeliveryRow.Id &&
+                        _context.Tasks.Any(copyTask =>
+                            copyTask.Id == copyDelivery.OriginalTaskId &&
+                            copyTask.CreatedBy == parentDeliveryRow.ForwardedTo &&
+                            copyTask.AssignedTo == parentDeliveryRow.ForwardedTo &&
+                            copyTask.Status == "Done")));
+
+                if (pendingCopyCount > 0)
+                {
+                    return;
+                }
+
+                if (!string.Equals(parentTask.Status, "Done", StringComparison.OrdinalIgnoreCase))
+                {
+                    parentTask.Status = "Done";
+                    parentTask.UpdatedAt = DateTime.Now;
+                    await _context.SaveChangesAsync();
+                }
+
+                currentCopy = parentTask;
+                currentDelivery = await _context.ForwardedTasks
+                    .Where(delivery =>
+                        delivery.OriginalTaskId == currentCopy.Id &&
+                        delivery.ForwardedTo == currentCopy.CreatedBy)
+                    .OrderByDescending(delivery => delivery.Id)
+                    .FirstOrDefaultAsync();
+
+                if (currentDelivery == null)
+                {
+                    return;
+                }
             }
         }
 
@@ -659,6 +775,18 @@ namespace TODOLISTAPI.Controllers
                     return Forbid();
                 }
 
+                var mentions = await (
+                    from mention in _context.TaskMentions.AsNoTracking()
+                    join member in _context.Users.AsNoTracking()
+                        on mention.MentionedUserId equals member.Id
+                    where mention.TaskId == task.Id
+                    select new
+                    {
+                        mentionedUserId = mention.MentionedUserId,
+                        mentionedUserName = ((member.FirstName ?? "") + " " + (member.LastName ?? "")).Trim()
+                    }
+                ).ToListAsync();
+
                 var requiredMemberCount = task.IsGroupArrival
                     ? await _context.TaskRequiredMembers.CountAsync(m => m.TaskId == task.Id)
                     : 0;
@@ -706,6 +834,7 @@ namespace TODOLISTAPI.Controllers
 
                         assignedTo = task.AssignedTo,
                         assignedToName = task.AssignedToName,
+                        mentions,
 
                         latitude = task.Latitude,
                         longitude = task.Longitude,
@@ -1086,6 +1215,7 @@ namespace TODOLISTAPI.Controllers
                         ) &&
                         t.Status != "Done" &&
                         t.Status != "Cancelled" &&
+                        !t.IsGroupArrival &&
                         t.GeofenceEnabled &&
                         t.Latitude != null &&
                         t.Longitude != null)

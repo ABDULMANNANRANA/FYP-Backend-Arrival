@@ -282,6 +282,11 @@ public sealed class GroupArrivalService(TodoSmartAlertsContext db, ILogger<Group
                 var destination = string.IsNullOrWhiteSpace(task.DestinationName)
                     ? "the destination"
                     : task.DestinationName!.Trim();
+                var arrivedMemberNames = await db.TaskRequiredMembers
+                    .Where(m => m.TaskId == taskId && m.HasArrived)
+                    .Select(m => (m.User.FirstName + " " + m.User.LastName).Trim())
+                    .ToListAsync(ct);
+                var arrivedMembers = string.Join(", ", arrivedMemberNames);
 
                 db.Notifications.Add(new Notification
                 {
@@ -290,8 +295,8 @@ public sealed class GroupArrivalService(TodoSmartAlertsContext db, ILogger<Group
                     SenderId = null,
                     Type = GroupArrival.NotificationType,
                     Message =
-                        $"All {requiredCount} members have arrived at {destination}. " +
-                        "You can come now.",
+                        $"{arrivedMembers} have arrived at {destination}. " +
+                        "All required members are here — you can now mark the task Done.",
                     IsRead = false,
                     SentAt = DateTime.Now
                 });

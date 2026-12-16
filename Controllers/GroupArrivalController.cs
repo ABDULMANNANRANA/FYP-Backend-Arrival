@@ -501,12 +501,21 @@ namespace TODOLISTAPI.Controllers
                         .SetProperty(d => d.IsRunning, false).SetProperty(d => d.CompletedAt, now), ct);
                 if (claimed == 1)
                 {
+                    var arrivedMemberNames = await db.TaskRequiredMembers.AsNoTracking()
+                        .Where(required => required.TaskId == taskId &&
+                            db.TaskDemoTripMembers.Any(simulated =>
+                                simulated.TaskId == taskId &&
+                                simulated.UserId == required.UserId &&
+                                simulated.HasArrived))
+                        .Select(required => (required.User.FirstName + " " + required.User.LastName).Trim())
+                        .ToListAsync(ct);
+                    var arrivedMembers = string.Join(", ", arrivedMemberNames);
                     db.Notifications.Add(new Notification
                     {
                         TaskId = taskId,
                         UserId = task.CreatedBy,
                         Type = "DemoGroupArrived",
-                        Message = $"DEMO: Everyone has arrived at {task.DestinationName ?? task.Title}. You can come now!",
+                        Message = $"DEMO: {arrivedMembers} have arrived at {task.DestinationName ?? task.Title}. All required members are here — you can now mark the task Done.",
                         IsRead = false,
                         SentAt = DateTime.Now
                     });
